@@ -1,5 +1,5 @@
 {
-  "name": "aggie",
+  "name": "dex-aggregator-frontend",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -18,13 +18,11 @@
     "@rainbow-me/rainbowkit": "^2.2.4",
     "@tailwindcss/vite": "^4.1.1",
     "@tanstack/react-query": "^5.71.3",
-    "@uniswap/widgets": "^2.59.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.487.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-redux": "^9.2.0",
     "tailwind-merge": "^3.1.0",
     "tailwindcss": "^4.1.1",
     "tw-animate-css": "^1.2.5",
@@ -44,5 +42,13 @@
     "typescript": "~5.7.2",
     "typescript-eslint": "^8.24.1",
     "vite": "^6.2.0"
+  },
+  "overrides": {
+    "css-what": "^8.1.0",
+    "decode-uri-component": "^0.5.1",
+    "es-toolkit": "^1.53.1",
+    "uuid": "^11.1.1",
+    "ws": "^8.23.0",
+    "zod": "^4.6.6"
   }
 }

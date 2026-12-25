@@ -1,24 +1,26 @@
-import { getDefaultConfig, Chain } from '@rainbow-me/rainbowkit';
-import { AppConfig } from './config' 
+import { connectorsForWallets } from "@rainbow-me/rainbowkit";
+import { injectedWallet } from "@rainbow-me/rainbowkit/wallets";
+import { createConfig, http } from "wagmi";
+import { defineChain } from "viem";
+import { AppConfig } from "./config";
 
-const buildbear = {
-    id: AppConfig.id,
-    name: 'Mainnet Fork',
-    iconUrl: 'https://pbs.twimg.com/profile_images/1776327141015072768/I__OpXqD_400x400.jpg',
-    iconBackground: '#fff',
-    nativeCurrency: { name: 'BuildBear', symbol: 'BBT', decimals: 18 },
-    rpcUrls: {
-        default: { http: [AppConfig.apiUrl] },
-    },
-    blockExplorers: {
-        default: { name: 'BuildBear Explorer', url: 'https://explorer.buildbear.io/conservative-psylocke-3187ddff' },
-    },
-    contracts: {
-    },
-} as const satisfies Chain;
+const chain = defineChain({
+  id: AppConfig.chainId,
+  name: "Mainnet Fork",
+  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: { default: { http: [AppConfig.rpcUrl] } },
+  blockExplorers: AppConfig.explorerUrl
+    ? { default: { name: "Explorer", url: AppConfig.explorerUrl } }
+    : undefined,
+});
 
-export const config = getDefaultConfig({
-    appName: 'Aggie',
-    projectId: '1',
-    chains: [buildbear],
+const connectors = connectorsForWallets(
+  [{ groupName: "Installed", wallets: [injectedWallet] }],
+  { appName: "Aggie", projectId: "local" },
+);
+
+export const config = createConfig({
+  chains: [chain],
+  connectors,
+  transports: { [chain.id]: http(AppConfig.rpcUrl) },
 });

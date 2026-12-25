@@ -1,90 +1,58 @@
-const { ethers } = require("hardhat");
-const fs = require("fs");
-const path = require("path");
+import { readFileSync } from "node:fs";
+import { network } from "hardhat";
+import { DEPLOYMENT_FILE, MAINNET } from "./addresses.js";
 
-const IERC20_ABI = [
-    "function approve(address spender, uint256 amount) external returns (bool)",
-    "function balanceOf(address account) external view returns (uint256)",
-    "function deposit() external payable"
+const SLIPPAGE_BPS = 50;
+const DEADLINE_SECONDS = 300;
+const TOKEN_ABI = [
+  "function approve(address spender, uint256 amount) returns (bool)",
+  "function balanceOf(address account) view returns (uint256)",
+  "function deposit() payable",
 ];
 
-const USDC_ABI = [
-    "function balanceOf(address account) external view returns (uint256)"
-];
+const { ethers } = await network.getOrCreate();
+const [trader] = await ethers.getSigners();
+const { dexAggregator } = JSON.parse(readFileSync(DEPLOYMENT_FILE, "utf8"));
+const aggregator = await ethers.getContractAt("DEXAggregator", dexAggregator);
+const weth = new ethers.Contract(MAINNET.weth, TOKEN_ABI, trader);
+const usdc = new ethers.Contract(MAINNET.usdc, TOKEN_ABI, trader);
 
-async function main() {
-    const [deployer] = await ethers.getSigners();
-    const deployerAddress = await deployer.getAddress();
-    console.log("Account:", deployerAddress);
-    console.log("ETH Balance:", ethers.formatEther(await deployer.provider.getBalance(deployerAddress)));
-
-    const deployedAddresses = JSON.parse(
-        fs.readFileSync(path.join(__dirname, "deployed-addresses.json"), "utf8")
-    );
-    const aggregator = await ethers.getContractAt("DEXAggregator", deployedAddresses.dexAggregator);
-    console.log("Deployed aggregator address:", deployedAddresses.dexAggregator);
-
-    const wethAddress = deployedAddresses.weth;
-    const usdcAddress = deployedAddresses.usdc;
-
-    const weth = new ethers.Contract(wethAddress, IERC20_ABI, deployer);
-    const usdc = new ethers.Contract(usdcAddress, IERC20_ABI, deployer);
-
-    // ====== WETH → USDC ======
-    const wethAmountIn = ethers.parseUnits("1", 18);
-    let wethBalance = await weth.balanceOf(deployerAddress);
-    if (wethBalance < wethAmountIn) {
-        console.log("Wrapping ETH to WETH...");
-        await (await weth.deposit({ value: wethAmountIn })).wait();
-    }
-
-    console.log("\n--- Swapping WETH → USDC ---");
-    console.log("Pre-swap WETH:", ethers.formatUnits(await weth.balanceOf(deployerAddress), 18));
-    console.log("Pre-swap USDC:", ethers.formatUnits(await usdc.balanceOf(deployerAddress), 6));
-
-    await (await weth.approve(deployedAddresses.dexAggregator, wethAmountIn)).wait();
-
-    const deadline = Math.floor(Date.now() / 1000) + 300;
-    const tx1 = await aggregator.executeSwap(
-        wethAmountIn,
-        wethAddress,
-        usdcAddress,
-        500,
-        90,
-        0,
-        deadline,
-        { gasLimit: 500000 }
-    );
-    await tx1.wait();
-    console.log("Swap WETH → USDC successful!");
-
-    console.log("Post-swap WETH:", ethers.formatUnits(await weth.balanceOf(deployerAddress), 18));
-    console.log("Post-swap USDC:", ethers.formatUnits(await usdc.balanceOf(deployerAddress), 6));
-
-    // ====== USDC → WETH ======
-    const usdcAmountIn = ethers.parseUnits("1000", 6);
-    console.log("\n--- Swapping USDC → WETH ---");
-
-    console.log("Pre-swap USDC:", ethers.formatUnits(await usdc.balanceOf(deployerAddress), 6));
-    console.log("Pre-swap WETH:", ethers.formatUnits(await weth.balanceOf(deployerAddress), 18));
-
-    await (await usdc.approve(deployedAddresses.dexAggregator, usdcAmountIn)).wait();
-
-    const tx2 = await aggregator.executeSwap(
-        usdcAmountIn,
-        usdcAddress,
-        wethAddress,
-        500,
-        90,
-        0,
-        deadline,
-        { gasLimit: 500000 }
-    );
-    await tx2.wait();
-    console.log("Swap USDC → WETH successful!");
-
-    console.log("Post-swap USDC:", ethers.formatUnits(await usdc.balanceOf(deployerAddress), 6));
-    console.log("Post-swap WETH:", ethers.formatUnits(await weth.balanceOf(deployerAddress), 18));
+async function printBalances(label) {
+  console.log(
+    `${label}: ${ethers.formatUnits(await weth.balanceOf(trader.address), 18)} WETH, ` +
+      `${ethers.formatUnits(await usdc.balanceOf(trader.address), 6)} USDC`,
+  );
 }
 
-main().catch(console.error);
+async function swap(tokenIn, tokenOut, amountIn) {
+  const best = await aggregator.getBestQuoteWithSplit.staticCall(
+    amountIn,
+    tokenIn.target,
+    tokenOut.target,
+    SLIPPAGE_BPS,
+  );
+  await (await tokenIn.approve(dexAggregator, amountIn)).wait();
+  const { timestamp } = await ethers.provider.getBlock("latest");
+  const transaction = await aggregator.executeSwap(
+    amountIn,
+    tokenIn.target,
+    tokenOut.target,
+    best.uniFeeUsed,
+    best.splitPercentToUni,
+    best.minAmountOut,
+    timestamp + DEADLINE_SECONDS,
+  );
+  await transaction.wait();
+  console.log(best.dex);
+}
+
+const wethAmount = ethers.parseUnits("1", 18);
+if ((await weth.balanceOf(trader.address)) < wethAmount) {
+  await (await weth.deposit({ value: wethAmount })).wait();
+}
+
+await printBalances("Start");
+await swap(weth, usdc, wethAmount);
+await printBalances("After WETH to USDC");
+await swap(usdc, weth, ethers.parseUnits("1000", 6));
+await printBalances("After USDC to WETH");

@@ -1,26 +1,11 @@
-// SPDX-License-Identifier: UNLICENSED
-pragma solidity ^0.8.0;
-pragma abicoder v2;
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
 
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import "@uniswap/v3-periphery/contracts/interfaces/IQuoterV2.sol";
-import "@uniswap/v3-periphery/contracts/interfaces/ISwapRouter.sol";
-import "@uniswap/v2-periphery/contracts/interfaces/IUniswapV2Router02.sol";
-
-interface IUniswapV2Factory {
-    function getPair(address tokenA, address tokenB) external view returns (address pair);
-}
-
-interface IUniswapV2Pair {
-    function getReserves() external view returns (
-        uint112 reserve0,
-        uint112 reserve1,
-        uint32 blockTimestampLast
-    );
-    function token0() external view returns (address);
-    function token1() external view returns (address);
-}
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
+import {IQuoterV2, ISwapRouter} from "./interfaces/IUniswapV3.sol";
+import {IUniswapV2Factory, IUniswapV2Pair, IUniswapV2Router} from "./interfaces/IUniswapV2.sol";
 
 contract DEXAggregator {
     using SafeERC20 for IERC20;
@@ -30,16 +15,8 @@ contract DEXAggregator {
     address public immutable quoter;
     address public immutable sushiswapFactory;
     ISwapRouter public immutable uniswapRouter;
-    IUniswapV2Router02 public immutable sushiswapRouter;
+    IUniswapV2Router public immutable sushiswapRouter;
 
-    event Quote(
-        string dex,
-        address tokenIn,
-        address tokenOut,
-        uint256 amountIn,
-        uint256 amountOut
-    );
-    
     event SwapExecuted(
         address indexed sender,
         uint256 amountIn,
@@ -51,11 +28,6 @@ contract DEXAggregator {
         address tokenIn,
         address tokenOut
     );
-
-    struct QuoteInfo {
-        string dex;
-        uint256 amountOut;
-    }
 
     constructor(
         address _quoter,
@@ -70,7 +42,7 @@ contract DEXAggregator {
         weth = _weth;
         usdc = _usdc;
         uniswapRouter = ISwapRouter(_uniswapRouter);
-        sushiswapRouter = IUniswapV2Router02(_sushiswapRouter);
+        sushiswapRouter = IUniswapV2Router(_sushiswapRouter);
     }
 
     function getQuoteUniswapV3(
@@ -128,30 +100,8 @@ contract DEXAggregator {
         }
     }
 
-    // @notice Helper function to convert uint to string
-    /// @param _i The uint to convert
-    /// @return str The string representation of the uint
-    function uint2str(uint _i) internal pure returns (string memory str) {
-        if (_i == 0) return "0";
-        uint j = _i;
-        uint len;
-        while (j != 0) {
-            len++;
-            j /= 10;
-        }
-        bytes memory bstr = new bytes(len);
-        uint k = len;
-        while (_i != 0) {
-            k = k - 1;
-            uint8 temp = uint8(48 + _i % 10);
-            bstr[k] = bytes1(temp);
-            _i /= 10;
-        }
-        str = string(bstr);
-    }
-
     /// @notice Finds the best output by splitting a trade between Uniswap and Sushiswap
-    /// @param amountIn The input amount of WETH
+    /// @param amountIn The input amount of tokenIn
     /// @param slippageBps Slippage in basis points (e.g., 50 = 0.5%)
     /// @param tokenIn The input token address
     /// @param tokenOut The output token address 
@@ -161,6 +111,9 @@ contract DEXAggregator {
     /// @return splitPercentToUni Percentage of trade to route through Uniswap
     function getBestQuoteWithSplit( uint256 amountIn, address tokenIn, address tokenOut, uint256 slippageBps) external 
     returns (uint256 bestAmountOut, string memory dex, uint256 minAmountOut, uint256 splitPercentToUni, uint24 uniFeeUsed ) {
+        require(amountIn > 0, "Amount is zero");
+        require(slippageBps <= 10_000, "Invalid slippage");
+
         // STEP 1: Find best Uniswap V3 fee tier
         uint24[3] memory fees = [uint24(500), 3000, 10000];
         uint256 bestUniOut = 0;
@@ -179,12 +132,12 @@ contract DEXAggregator {
         uint256 maxOut = 0;
         uint256 bestSplit = 0;
 
-        for (uint256 i = step; i < 100; i += step) {
+        for (uint256 i = 0; i <= 100; i += step) {
             uint256 uniAmount = (amountIn * i) / 100;
             uint256 sushiAmount = amountIn - uniAmount;
 
-            uint256 uniOut = getQuoteUniswapV3(uniAmount, tokenIn, tokenOut, bestUniFee);
-            uint256 sushiOut = getQuoteSushiswap(sushiAmount, tokenIn, tokenOut);
+            uint256 uniOut = uniAmount == 0 ? 0 : getQuoteUniswapV3(uniAmount, tokenIn, tokenOut, bestUniFee);
+            uint256 sushiOut = sushiAmount == 0 ? 0 : getQuoteSushiswap(sushiAmount, tokenIn, tokenOut);
 
             uint256 totalOut = uniOut + sushiOut;
 
@@ -200,11 +153,11 @@ contract DEXAggregator {
         string memory dexRoute = string(
             abi.encodePacked(
                 "Split: ",
-                uint2str(bestSplit),
+                Strings.toString(bestSplit),
                 "% Uniswap V3 (",
-                uint2str(bestUniFee),
+                Strings.toString(bestUniFee),
                 ") / ",
-                uint2str(100 - bestSplit),
+                Strings.toString(100 - bestSplit),
                 "% Sushiswap"
             )
         );
@@ -240,13 +193,13 @@ contract DEXAggregator {
 
         uint256 uniOut = 0;
         if (uniAmount > 0) {
-            IERC20(tokenIn).approve(address(uniswapRouter), uniAmount);
+            IERC20(tokenIn).forceApprove(address(uniswapRouter), uniAmount);
             uniOut = _swapUniswapGeneric(uniAmount, tokenIn, tokenOut, uniFee, deadline);
         }
 
         uint256 sushiOut = 0;
         if (sushiAmount > 0) {
-            IERC20(tokenIn).approve(address(sushiswapRouter), sushiAmount);
+            IERC20(tokenIn).forceApprove(address(sushiswapRouter), sushiAmount);
             sushiOut = _swapSushiswapGeneric(sushiAmount, tokenIn, tokenOut, deadline);
         }
 
@@ -266,7 +219,7 @@ contract DEXAggregator {
         uint24 fee,
         uint256 deadline
     ) internal returns (uint256) {
-        try uniswapRouter.exactInputSingle(
+        return uniswapRouter.exactInputSingle(
             ISwapRouter.ExactInputSingleParams({
                 tokenIn: tokenIn,
                 tokenOut: tokenOut,
@@ -277,11 +230,7 @@ contract DEXAggregator {
                 amountOutMinimum: 0,
                 sqrtPriceLimitX96: 0
             })
-        ) returns (uint256 amountOut) {
-            return amountOut;
-        } catch {
-            return 0;
-        }
+        );
     }
 
     // Internal helper for Sushiswap swap (generic)
@@ -294,16 +243,13 @@ contract DEXAggregator {
         address[] memory path = new address[](2);
         path[0] = tokenIn;
         path[1] = tokenOut;
-        try sushiswapRouter.swapExactTokensForTokens(
+        uint256[] memory amounts = sushiswapRouter.swapExactTokensForTokens(
             amountIn,
             0,
             path,
             address(this),
             deadline
-        ) returns (uint[] memory amounts) {
-            return amounts[amounts.length - 1];
-        } catch {
-            return 0;
-        }
+        );
+        return amounts[amounts.length - 1];
     }
 }

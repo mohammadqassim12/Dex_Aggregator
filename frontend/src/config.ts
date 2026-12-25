@@ -1,5 +1,20 @@
+const {
+  VITE_AGGREGATOR_ADDRESS,
+  VITE_CHAIN_ID,
+  VITE_EXPLORER_URL,
+  VITE_RPC_URL,
+  VITE_USDC_ADDRESS,
+  VITE_WETH_ADDRESS,
+} = import.meta.env;
+
+const MAINNET_WETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+const MAINNET_USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+
 export const AppConfig = {
-    contractAddress: '0x03d9179078AC19EDB49c6b77E5Af28b13aB4DBc6',
-    apiUrl: 'https://rpc.buildbear.io/conservative-psylocke-3187ddff',
-    id: 25433,
+  chainId: Number(VITE_CHAIN_ID ?? 31337),
+  rpcUrl: VITE_RPC_URL ?? "http://127.0.0.1:8545",
+  explorerUrl: VITE_EXPLORER_URL,
+  contractAddress: VITE_AGGREGATOR_ADDRESS,
+  wethAddress: VITE_WETH_ADDRESS ?? MAINNET_WETH,
+  usdcAddress: VITE_USDC_ADDRESS ?? MAINNET_USDC,
 };

@@ -1,174 +1,71 @@
 # DEX Aggregator
 
-> An on-chain DEX aggregator that finds the best WETH ↔ USDC route across Uniswap V3 and Sushiswap, with split routing and slippage tolerance. Built for UTSC's CSCD71 blockchain capstone.
+Swaps WETH and USDC across Uniswap V3 and Sushiswap, splitting the order between them when that gives a better total. A Solidity contract does the quoting and the swap, and a React app ("Aggie") puts a wallet interface on top.
 
----
+![Quote for 200 WETH, split 70% Uniswap and 30% Sushiswap](docs/screenshots/quote.png)
 
-## Overview
+## Why split an order
 
-A decentralized exchange aggregator that quotes WETH ↔ USDC swaps against multiple liquidity pools, computes the optimal route under a user-set slippage tolerance, and executes the swap atomically through a Solidity aggregator contract.
+A large trade moves the price of the pool it goes through. Sending all of it to the pool with the best headline price means the last part of the order gets a much worse rate. Splitting it keeps both pools closer to their starting price.
 
-Inspired by 1inch and Paraswap, but minimal: two pools, two tokens, single user. The point was to do every part — quoting, routing, contract, frontend — end to end and understand each surface from first principles.
+In the demo pools, 200 WETH returns more USDC as a 70/30 split than through either pool alone, and one of the tests checks exactly that. For small orders the contract can still pick a single pool.
 
----
+## Try it locally
 
-## Why split routing matters
+You need Node.js 22 or newer and a browser wallet such as MetaMask. The demo runs on a local chain with mock pools, so it needs no real funds or API keys.
 
-A naïve aggregator picks whichever pool quotes a better headline rate and sends the entire trade there. That's wrong for any non-trivial trade size: large orders move the price more in shallower pools than in deeper ones. The optimal total fill often comes from splitting the trade across both pools at proportions calculated from each pool's depth.
-
-This implementation:
-
-- Pulls live state from both Uniswap V3 and Sushiswap pools
-- Computes per-pool effective rates accounting for the order's price impact
-- Returns a split that minimizes total slippage given the user's tolerance
-- Verifies that any split route strictly improves over the best single-pool route before recommending it
-
----
-
-## Architecture
-
-```
-┌─────────────────┐
-│  React frontend │  ← user inputs amount + slippage
-└────────┬────────┘
-         │
-┌────────▼─────────────────┐
-│  Quoter (TypeScript)     │  ← reads pool state
-│   • Uniswap V3 SDK       │
-│   • Sushiswap router     │
-└────────┬─────────────────┘
-         │
-┌────────▼─────────────────┐
-│  Aggregator contract     │  ← atomic swap + approvals
-│   (Solidity, Hardhat)    │
-└────────┬─────────────────┘
-         │
-   Buildbear testnet
-```
-
----
-
-## Stack
-
-**Smart contract**
-- Solidity (`contracts/`) — the aggregator that executes the swap
-- Hardhat — compile, deploy, test
-- ethers.js — script interface to the deployed contract
-
-**Quoting & routing logic**
-- TypeScript (`scripts/`) — `quote.js`, `executeSwap.js`, `deploy.js`
-- Uniswap V3 SDK — read pool state and compute swap output
-- Sushiswap router — fallback pool
-
-**Frontend**
-- React + Vite (`frontend/`) — single-page app wired to the deployed contract
-- pnpm workspace
-
-**Network**
-- Buildbear (mainnet fork) — realistic liquidity without spending real ETH
-
----
-
-## Key engineering decisions
-
-1. **Atomic execution.** ETH → WETH wrapping and the contract approvals happen inside the same transaction as the swap. The frontend UX is single-click and there's no risk of approval drift between quote and execute.
-
-2. **Quoter and executor are separate paths.** The frontend can preview a route without committing gas. Quote is read-only; execute mutates state.
-
-3. **Slippage as a hard floor, not advisory.** The contract reverts if the actual output falls below the quoted output minus the user's slippage tolerance. The frontend can't be tricked into accepting a worse trade.
-
-4. **Buildbear over a vanilla Hardhat fork.** Gives realistic mainnet pool state without burning real ETH; closer behavior to production than a local node.
-
----
-
-## Setup
-
-### Prerequisites
-- Node.js 18+
-- pnpm
-- A Buildbear network URL (mainnet fork)
-- A funded testnet private key
-
-### Configure
-Create a `.env` at the repo root:
-
-```env
-PRIVATE_KEY=0xYOUR_KEY
-NETWORK_URL=https://YOUR_BUILDBEAR_NETWORK
-```
-
-### Install
 ```bash
-npm install        # contract + scripts deps
-cd frontend
-pnpm install       # frontend deps
+npm install
+npm --prefix frontend install
+npm run node                    # terminal 1: local chain
+npm run demo:deploy             # terminal 2: pools, contract, frontend settings
+npm --prefix frontend run dev   # terminal 2: http://localhost:5173
 ```
 
-### Deploy
+The chain prints its test accounts. Import account #1 into your wallet, which the demo funds with 250 WETH and 500,000 USDC, and add a network with the RPC URL `http://127.0.0.1:8545` and chain ID `31337`. Those keys are public, so never send real funds to them.
+
+![The same swap after it completed, with the transaction hash](docs/screenshots/swap-complete.png)
+
+## How it works
+
+1. **Quote.** `getBestQuoteWithSplit` finds the best Uniswap fee tier (0.05%, 0.3% or 1%), then compares every split from 0% to 100% in steps of 10. It returns the output, the split, and the minimum allowed by your slippage setting.
+2. **Approve.** The app asks for an allowance for the exact amount, only if the current one is too low.
+3. **Swap.** `executeSwap` pulls the tokens, trades on both exchanges and sends the total back in one transaction. If either trade fails, the total is under your minimum or the deadline has passed, all of it reverts and you keep your tokens.
+
+```
+contracts/DEXAggregator.sol   quoting and swapping
+contracts/interfaces/         the Uniswap and Sushiswap functions it calls
+contracts/mocks/              tokens and pools for tests and the demo
+scripts/                      deploy, quote and swap
+test/                         contract tests
+frontend/                     React, Vite, wagmi and RainbowKit
+docs/presentation.pptx        course presentation
+```
+
+## Tests
+
 ```bash
-npx hardhat run scripts/deploy.js --network buildbear
+npm test
 ```
-Note the printed contract address.
 
-### Quote
+They cover split and single-pool routing, both directions, exact payouts, the slippage limit, a failing pool and expired deadlines.
+
+## Run it against a mainnet fork
+
+Copy `.env.example` to `.env`, set `NETWORK_URL` to a mainnet fork (we used [BuildBear](https://www.buildbear.io)) and `PRIVATE_KEY` to a throwaway key funded on it. Then:
+
 ```bash
-npx hardhat run scripts/quote.js --network buildbear
-```
-Prints the best quote for both swap directions.
-
-### Execute a swap
-```bash
-npx hardhat run scripts/executeSwap.js --network buildbear
-```
-Wraps ETH → WETH, approves the aggregator, and runs WETH → USDC followed by USDC → WETH.
-
-### Run frontend
-```bash
-cd frontend
-pnpm run dev
+npm run deploy
+npm run quote
+npm run swap
 ```
 
-Update `frontend/src/config.ts` with the deployed contract address before connecting.
+For the app, set `VITE_CHAIN_ID`, `VITE_RPC_URL` and `VITE_AGGREGATOR_ADDRESS` in `frontend/.env.local`.
 
----
+## Limits
 
-## Project structure
+The contract has not been audited and should not hold real funds. It handles one token pair and two exchanges, and quoting costs too much gas to call from another contract.
 
-```
-Dex_Aggregator/
-├── contracts/           # Solidity aggregator contract
-├── scripts/             # TypeScript quote / deploy / execute scripts
-├── frontend/            # React + Vite single-page app
-├── hardhat.config.js    # Network + plugin configuration
-└── package.json
-```
+## Credits
 
----
-
-## Course context
-
-Built for **CSCD71 — Blockchain Technology and Smart Contracts** at the University of Toronto Scarborough (Spring 2025).
-
----
-
-## Contributors
-
-| Name | Student # |
-|------|-----------|
-| Mohammad Al-Qasem | 1007976674 |
-| Danny Yang | 1009106030 |
-| Ankhjargal Ankhbayar | 1008494498 |
-
----
-
-## Resources
-
-- [What is a DEX Aggregator? — Coinbase](https://www.coinbase.com/learn/crypto-glossary/what-is-a-dex-aggregator)
-- [Decentralized Exchange Development — Codewave](https://codewave.com/insights/decentralized-exchange-development/)
-- [What Are DEX Aggregators? — CoinMarketCap Academy](https://coinmarketcap.com/academy/article/what-are-dex-aggregators-a-deep-dive-by-1inch)
-
----
-
-## License
-
-Course-project artifact; posted for portfolio purposes.
+Built for CSCD71, Blockchain Technology and Smart Contracts, at the University of Toronto Scarborough (2025), by [Mohammad Al-Qasem](https://github.com/mohammadqassim12), [Danny Yang](https://github.com/TheDanDan) and [Ankhjargal Ankhbayar](https://github.com/ankhaa14).

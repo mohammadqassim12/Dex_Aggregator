@@ -1,31 +1,33 @@
 {
-  "name": "dex_aggregator",
+  "name": "dex-aggregator",
   "version": "1.0.0",
-  "description": "Currently hardcoded for the USDC/WBTC",
-  "homepage": "https://github.com/mohammadqassim12/Dex_Aggregator#readme",
-  "bugs": {
-    "url": "https://github.com/mohammadqassim12/Dex_Aggregator/issues"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/mohammadqassim12/Dex_Aggregator.git"
-  },
+  "private": true,
+  "type": "module",
+  "description": "Splits WETH and USDC swaps between Uniswap V3 and Sushiswap for the best total output",
   "license": "ISC",
-  "author": "",
-  "type": "commonjs",
-  "main": "hardhat.config.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "hardhat build",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "demo:deploy": "hardhat run scripts/deploy-demo.js --network localhost",
+    "deploy": "hardhat run scripts/deploy.js --network fork",
+    "quote": "hardhat run scripts/quote.js --network fork",
+    "swap": "hardhat run scripts/swap.js --network fork"
   },
-  "dependencies": {
-    "@openzeppelin/contracts": "^5.2.0",
-    "@uniswap/sdk-core": "^7.7.2",
-    "@uniswap/v2-periphery": "^1.1.0-beta.0",
-    "@uniswap/v4-sdk": "^1.21.2",
-    "dotenv": "^16.4.7"
+  "engines": {
+    "node": ">=22"
   },
   "devDependencies": {
-    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
-    "hardhat": "^2.22.19"
+    "@nomicfoundation/hardhat-toolbox-mocha-ethers": "^4.0.0",
+    "hardhat": "^3.25.0"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^5.6.1",
+    "dotenv": "^18.0.10"
+  },
+  "overrides": {
+    "minimatch": "^11.0.8",
+    "zod": "^4.6.6",
+    "glob": "^14.0.6"
   }
 }

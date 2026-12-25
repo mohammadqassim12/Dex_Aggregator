@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, RefreshCw, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,9 +15,10 @@ import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import eth from "../../public/eth.png";
 import usdc from "../../public/usdc.png";
-import { useAccount, useBalance, useWriteContract, useSimulateContract, useBlockNumber, useReadContract } from "wagmi";
+import { useAccount, useBalance, usePublicClient, useReadContract, useSimulateContract, useWriteContract } from "wagmi";
 import { dexAggABI } from "@/contracts/dexAggABI";
-import { erc20Abi } from "viem";
+import { BaseError, erc20Abi } from "viem";
+import { AppConfig } from "@/config";
 
 // Define token interface
 interface Token {
@@ -25,8 +26,7 @@ interface Token {
   name: string;
   symbol: string;
   balance?: bigint;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  logo: any;
+  logo: string;
   address: `0x${string}`;
   decimals: number;
 }
@@ -37,7 +37,7 @@ const tokensData: Token[] = [
     name: "Wrapped Ethereum",
     symbol: "WETH",
     logo: eth,
-    address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    address: AppConfig.wethAddress,
     decimals: 18,
   },
   {
@@ -45,7 +45,7 @@ const tokensData: Token[] = [
     name: "USD Coin",
     symbol: "USDC",
     logo: usdc,
-    address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    address: AppConfig.usdcAddress,
     decimals: 6,
   },
 ];
@@ -71,10 +71,18 @@ export const Swap = () => {
   const [deadline, setDeadline] = useState<number>(2); // Default 2 minutes
 
   const { address: userAddress } = useAccount();
-  const { data: hash, writeContractAsync, isPending, isSuccess, isError, reset } = useWriteContract();
+  const publicClient = usePublicClient();
+  const { writeContractAsync } = useWriteContract();
+  const [swapHash, setSwapHash] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const clearResult = useCallback(() => {
+    setSwapHash(null);
+    setErrorMessage(null);
+  }, []);
 
   // Get from token balance
-  const { data: fromBal } = useBalance({
+  const { data: fromBal, refetch: refetchBalance } = useBalance({
     address: userAddress,
     token: fromToken.address,
     query: {
@@ -104,7 +112,6 @@ export const Swap = () => {
 
   // Update from token balance
   useEffect(() => {
-    reset();
     if (fromBal) {
       setTokens((prevTokens) => {
         return prevTokens.map((token) => {
@@ -132,10 +139,10 @@ export const Swap = () => {
   }, [tokens]);
 
   const exchangedToken = useSimulateContract({
-    address: dexAggABI.address as `0x${string}`,
+    address: AppConfig.contractAddress,
     abi: dexAggABI.abi,
     functionName: "getBestQuoteWithSplit",
-    args: [fromAmount, fromToken.address, toToken.address, BigInt(slippage * 100)],
+    args: [fromAmount, fromToken.address, toToken.address, BigInt(Math.round(slippage * 100))],
     query: {
       enabled: fromAmount > 0n,
     },
@@ -143,14 +150,13 @@ export const Swap = () => {
 
   useEffect(() => {
     if (exchangedToken.isSuccess && exchangedToken.data) {
-      reset();
       const exchange = exchangedToken.data.result[0].toString();
       setToAmount(BigInt(exchange));
     }
-  }, [exchangedToken.isSuccess, exchangedToken.data, reset]);
+  }, [exchangedToken.isSuccess, exchangedToken.data]);
 
   const handleSwapTokens = (): void => {
-    reset();
+    clearResult();
     const tempToken = fromToken;
     setFromToken(toToken);
     setFromAmount(toAmount);
@@ -159,67 +165,64 @@ export const Swap = () => {
     setToAmount(0n);
   };
 
-  const allowValue = useReadContract({
+  const { refetch: refetchAllowance } = useReadContract({
     address: fromToken.address as `0x${string}`,
     abi: erc20Abi,
     functionName: "allowance",
-    args: [userAddress as `0x${string}`, dexAggABI.address as `0x${string}`],
+    args: [userAddress as `0x${string}`, AppConfig.contractAddress],
+    query: { enabled: Boolean(userAddress) },
   });
 
   const handleSwap = async () => {
+    const quote = exchangedToken.data?.result;
+    if (!quote || !publicClient) return;
+    const [, , minAmountOut, splitPercentToUni, uniFee] = quote;
+
+    const sendAndWait = async (transaction: Promise<`0x${string}`>) => {
+      const hash = await transaction;
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new Error("Transaction reverted");
+      return hash;
+    };
+
     setLoading(true);
-  
+    clearResult();
     try {
-      if (!exchangedToken.data || !exchangedToken.data.result || fromAmount === 0n) {
-        setLoading(false);
-        return;
+      const { data: allowance = 0n } = await refetchAllowance();
+      if (allowance < fromAmount) {
+        await sendAndWait(
+          writeContractAsync({
+            address: fromToken.address,
+            abi: erc20Abi,
+            functionName: "approve",
+            args: [AppConfig.contractAddress, fromAmount],
+          }),
+        );
       }
-  
-      const amountIn = fromAmount;
-  
-      if (dexAggABI.address) {
-        console.log(fromAmount / BigInt(10 ** fromToken.decimals));
-        console.log(`Approving ${fromToken.symbol} for ${amountIn / BigInt(10 ** fromToken.decimals)}`);
-  
-        if (allowValue.data ?? 0n < amountIn) {
-          try {
-            await writeContractAsync({
-              address: fromToken.address as `0x${string}`,
-              abi: erc20Abi,
-              functionName: "approve",
-              args: [dexAggABI.address as `0x${string}`, amountIn],
-            });
-          } catch (approveError) {
-            console.error("Approve failed:", approveError);
-            setLoading(false);
-            return;
-          }
-        } else {
-          console.log("Sufficient allowance already granted.");
-        }
-  
-        const args = [
-          amountIn,
-          fromToken.address,
-          toToken.address,
-          exchangedToken.data.result[4],
-          exchangedToken.data.result[3],
-          0n,
-          BigInt(Math.floor(Date.now() / 1000) + deadline * 60), 
-        ];
-  
-        console.log("args", args);
-        reset();
-        await writeContractAsync({
-          address: dexAggABI.address as `0x${string}`,
+
+      const hash = await sendAndWait(
+        writeContractAsync({
+          address: AppConfig.contractAddress,
           abi: dexAggABI.abi,
           functionName: "executeSwap",
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          args: args as any,
-        });
-      }
-    } catch (err) {
-      console.error("Swap failed:", err);
+          args: [
+            fromAmount,
+            fromToken.address,
+            toToken.address,
+            uniFee,
+            splitPercentToUni,
+            minAmountOut,
+            BigInt(Math.floor(Date.now() / 1000) + deadline * 60),
+          ],
+        }),
+      );
+      setSwapHash(hash);
+      await refetchBalance();
+    } catch (error) {
+      console.error("Swap failed:", error);
+      setErrorMessage(
+        error instanceof BaseError ? error.shortMessage : "The swap failed",
+      );
     } finally {
       setLoading(false);
     }
@@ -227,6 +230,8 @@ export const Swap = () => {
 
   const handleFromAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
+    if (!/^\d*\.?\d*$/.test(value)) return;
+    clearResult();
     setFromAmountInput(value);
 
     if (value === "") {
@@ -338,7 +343,7 @@ export const Swap = () => {
 
   return (
     <div className="flex justify-center items-center p-4">
-      <Card className="w-1/3 h-1/2 border-none bg-transparent">
+      <Card className="w-full max-w-lg border-none bg-transparent">
         <CardContent className="pt-6">
           <div className="flex justify-between items-center mb-6">
             <CardTitle className="text-xl border-0 px-6 py-2 rounded-3xl dark:bg-neutral-800/50">
@@ -461,23 +466,23 @@ export const Swap = () => {
           </div>
 
           {/* Transaction Result */}
-          {isPending && (
-            <div className="text-sm text-neutral-500 px-2 mb-2">
-              Swapping...
+          {errorMessage && (
+            <div role="alert" className="text-sm text-red-400 px-2 mb-2">
+              {errorMessage}
             </div>
           )}
-          {isError && (
-            <div className="text-sm text-green-500 px-2 mb-2">
-              Swap successful!
-            </div>
-          )}
-          {isSuccess && (
-            <div className="text-sm text-green-500 px-2 mb-2">
-              Swap successful! Hash: {hash}
+          {swapHash && (
+            <div role="status" className="text-sm text-green-500 px-2 mb-2 break-all">
+              Swap complete. Transaction: {swapHash}
             </div>
           )}
 
           {/* Rate display */}
+          {exchangedToken.isError && fromAmount > 0n && (
+            <div role="alert" className="text-sm text-red-400 px-2 mb-2">
+              No quote available. Check that the network is running.
+            </div>
+          )}
           {fromAmount > 0n && toAmount > 0n && (
             <>
               <div className="text-sm text-neutral-500 px-2">
@@ -499,7 +504,7 @@ export const Swap = () => {
             disabled={!fromAmount || !toAmount || loading || fromAmount > (fromToken.balance ?? 0n)}
             onClick={handleSwap}
           >
-            {isPending ? (
+            {loading ? (
               <div className="flex items-center gap-2">
                 <RefreshCw className="h-4 w-4 animate-spin" />
                 <span>Swapping ...</span>

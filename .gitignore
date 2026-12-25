@@ -1,8 +1,8 @@
 .DS_Store
+node_modules/
 artifacts/
 cache/
-node_modules/
+coverage/
+types/
 .env
 scripts/deployed-addresses.json
-
-aggie/package-lock.json
