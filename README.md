@@ -60,7 +60,17 @@ npm run quote
 npm run swap
 ```
 
-For the app, set `VITE_CHAIN_ID`, `VITE_RPC_URL` and `VITE_AGGREGATOR_ADDRESS` in `frontend/.env.local`.
+For the app, create `frontend/.env.local`:
+
+| Setting | Needed? | What it is |
+| --- | --- | --- |
+| `VITE_AGGREGATOR_ADDRESS` | Yes | Address that `npm run deploy` printed |
+| `VITE_RPC_URL` | Yes | The same address as `NETWORK_URL` |
+| `VITE_CHAIN_ID` | Yes | Chain ID of the fork |
+| `VITE_EXPLORER_URL` | No | Block explorer that wallets can show for the chain |
+| `VITE_WETH_ADDRESS`, `VITE_USDC_ADDRESS` | No | Mainnet tokens by default |
+
+Git ignores both files. Never use a key that holds real funds.
 
 ## Limits
 
