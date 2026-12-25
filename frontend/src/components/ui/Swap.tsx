@@ -192,6 +192,7 @@ export const Swap = () => {
       if (allowance < fromAmount) {
         await sendAndWait(
           writeContractAsync({
+            chainId: AppConfig.chainId,
             address: fromToken.address,
             abi: erc20Abi,
             functionName: "approve",
@@ -202,6 +203,7 @@ export const Swap = () => {
 
       const hash = await sendAndWait(
         writeContractAsync({
+          chainId: AppConfig.chainId,
           address: AppConfig.contractAddress,
           abi: dexAggABI.abi,
           functionName: "executeSwap",
